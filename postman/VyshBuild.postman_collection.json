@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "ВышBuild API",
+    "description": "Коллекция для демонстрации API сервиса приёма домашних работ через API Gateway.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "assignmentId",
+      "value": "hw-1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Submit Work (Student)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "studentName",
+              "value": "Ivanov Ivan",
+              "type": "text"
+            },
+            {
+              "key": "assignmentId",
+              "value": "{{assignmentId}}",
+              "type": "text"
+            },
+            {
+              "key": "file",
+              "type": "file",
+              "src": [],
+              "description": "Выберите .zip архив проекта (для Success), архив только с README.md или пустой файл (для Failed)."
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/submissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "submissions"
+          ]
+        },
+        "description": "Отправка домашней работы студентом через Gateway: сохраняет файл в FileStoringService и синхронно запускает анализ в FileAnalysisService."
+      },
+      "response": []
+    },
+    {
+      "name": "2. Get Assignment Reports (Teacher)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/{{assignmentId}}/reports",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "assignments",
+            "{{assignmentId}}",
+            "reports"
+          ]
+        },
+        "description": "Получение сводки преподавателя по заданию: общее количество сдач, успешных/неуспешных проверок и список build-отчётов."
+      },
+      "response": []
+    },
+    {
+      "name": "3. Submit Work — Validation Error (400)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "studentName",
+              "value": "Ivanov Ivan",
+              "type": "text"
+            },
+            {
+              "key": "assignmentId",
+              "value": "{{assignmentId}}",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/submissions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "submissions"
+          ]
+        },
+        "description": "Проверка валидации входных данных: отправка без файла возвращает 400 Bad Request."
+      },
+      "response": []
+    },
+    {
+      "name": "4. Get OpenAPI Spec (Gateway)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/v1.json",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "v1.json"
+          ]
+        },
+        "description": "Получение OpenAPI спецификации публичного API Gateway."
+      },
+      "response": []
+    }
+  ]
+}
