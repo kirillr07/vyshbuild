@@ -113,7 +113,7 @@ docker compose start file-analysis
 - помощь с проектированием контрактов синхронного HTTP-взаимодействия;
 - генерации `Dockerfile` и `docker-compose.yml`;
 - помощь с составлением VyshBuild.postman_collection.json
-- помощи в реализации Gateway/Controllers/DashboardController.cs для генерации html-страницы отчёта
+- помощи в реализации DashboardController.cs для генерации html-страницы отчёта
 
 Что сделано самостоятельно:
 - Проектирование архитектуры, разделение на `Gateway`, `FileStoringService` и `FileAnalysisService`
