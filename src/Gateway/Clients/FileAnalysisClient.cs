@@ -36,4 +36,11 @@ public class FileAnalysisClient(HttpClient httpClient) : IFileAnalysisClient
             ServiceName,
             cancellationToken);
     }
+
+    public Task<BuildReportDto> GetReportByIdAsync(Guid reportId, CancellationToken cancellationToken) =>
+        DownstreamHttpHelper.SendAndReadJsonAsync<BuildReportDto>(
+            httpClient,
+            () => new HttpRequestMessage(HttpMethod.Get, $"api/reports/{reportId}"),
+            ServiceName,
+            cancellationToken);
 }
