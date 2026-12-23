@@ -1,122 +1,144 @@
 # ВышBuild
 
-Учебный микросервисный backend-сервис для приёма домашних работ и базовой проверки их на собираемость.
+![.NET 9](https://img.shields.io/badge/.NET-9.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-Web%20API-512BD4?style=flat-square)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+
+Микросервисный backend на **ASP.NET Core (.NET 9)** для приёма студенческих работ, хранения артефактов, автоматической проверки их на собираемость и просмотра отчётов по заданиям.
+
+---
+
+## Возможности
+
+- **Единая точка входа (API Gateway)** — оркестрация загрузки работы и её последующей проверки через один запрос.
+- **Изолированные сервисы и БД** — паттерн *Database-per-Service*: каждый сервис работает со своей базой PostgreSQL и общается с другими только по HTTP.
+- **Эвристическая проверка сборок** — валидация загруженных файлов и `.zip`-архивов на целостность, непустоту и наличие исходного кода.
+- **Аналитика и веб-дашборд** — JSON API со сводной статистикой по заданию и встроенные HTML-страницы для просмотра таблицы сдач и карточек отдельных билдов.
+- **Обработка отказов** — таймауты HTTP-клиентов, централизованный middleware перехвата ошибок и сохранение `submissionId`, если файл уже загружен, но сервис анализа временно недоступен.
+- **OpenAPI и Postman** — встроенная OpenAPI-схема и готовая Postman-коллекция для быстрого тестирования всех сценариев.
+
+---
 
 ## Архитектура
 
-Система состоит из трёх сервисов на ASP.NET Core (.NET 9) и двух отдельных баз данных PostgreSQL (по одной на каждый сервис):
+```mermaid
+flowchart LR
+    Client(["Клиент / Браузер"]) -->|HTTP :8080| GW["Gateway"]
 
-1. **Gateway** (`src/Gateway`)
-   Единая точка входа для клиентов (порт `8080`). Принимает внешние запросы, оркестрирует сценарий сдачи работы, проксирует запросы на получение отчётов, отдаёт HTML-страницы с визуализацией и перехватывает ошибки внутренних сервисов.
+    GW -->|"POST /api/submissions"| FS["FileStoringService"]
+    GW -->|"POST /api/analysis<br/>GET /api/assignments/.../reports<br/>GET /api/reports/..."| FA["FileAnalysisService"]
 
-2. **FileStoringService** (`src/FileStoringService`)
-   Отвечает только за хранение загруженных файлов на диске (в Docker volume `/app/storage`) и сохранение метаданных сдач в своей БД (`storing_db` в контейнере `postgres-storing`).
+    FA -->|"GET /api/files/{fileId}"| FS
 
-3. **FileAnalysisService** (`src/FileAnalysisService`)
-   Отвечает только за проверку файлов и хранение отчётов о проверке (`BuildReport`) в своей БД (`analysis_db` в контейнере `postgres-analysis`).
+    FS --> DB1[("PostgreSQL<br/>storing_db")]
+    FS --> Vol[("Docker Volume<br/>/app/storage")]
+    FA --> DB2[("PostgreSQL<br/>analysis_db")]
+```
 
-Внутренние сервисы не имеют доступа к базам данных и файлам друг друга напрямую - всё взаимодействие идёт только синхронно по HTTP.
+| Сервис | Назначение | Хранилище |
+| :--- | :--- | :--- |
+| **Gateway** (`src/Gateway`) | Маршрутизация, оркестрация сдачи работ, HTML-дашборд, обработка ошибок downstream-сервисов | — |
+| **FileStoringService** (`src/FileStoringService`) | Загрузка и выдача файлов, хранение метаданных сдач | `storing_db` (PostgreSQL) + `/app/storage` |
+| **FileAnalysisService** (`src/FileAnalysisService`) | Скачивание артефактов, проверка на собираемость (`BuildAnalyzer`), хранение отчётов | `analysis_db` (PostgreSQL) |
 
-## User Flow
+---
 
-### 1. Сдача работы (студент)
-1. Студент отправляет `POST /api/submissions` в Gateway с полями `studentName`, `assignmentId` и файлом `file`.
-2. Система сохраняет файл и запись о сдаче, сразу запускает проверку и возвращает клиенту метаданные сдачи и готовый отчёт (`Success` или `Failed`).
+## Технологический стек
 
-### 2. Просмотр аналитики (преподаватель)
-1. Преподаватель запрашивает `GET /api/assignments/{assignmentId}/reports` через Gateway.
-2. Gateway возвращает JSON со счётчиками (`totalSubmissions`, `successCount`, `failedCount`) и списком всех отчётов по заданию.
-3. Дополнительно в браузере доступны простые HTML-страницы:
-   - `GET /assignments/{assignmentId}/view` - таблица сдач по заданию со статусами и ссылками на отчёты.
-   - `GET /reports/{reportId}/card` - карточка конкретного билда.
+- **Платформа:** .NET 9, ASP.NET Core Web API
+- **БД и ORM:** PostgreSQL 16, Entity Framework Core (`Npgsql.EntityFrameworkCore.PostgreSQL`)
+- **Документация API:** `Microsoft.AspNetCore.OpenApi`
+- **Инфраструктура:** Docker, Docker Compose
 
-## Технические сценарии обмена между сервисами
+---
 
-### Сценарий сдачи работы
-1. Клиент отправляет `POST /api/submissions` (multipart/form-data) на `Gateway`.
-2. `Gateway` пересылает файл и метаданные в `FileStoringService` (`POST /api/submissions`).
-3. `FileStoringService` сохраняет файл на диск под уникальным именем, записывает сдачу в `storing_db` и возвращает `submissionId` и `fileId`.
-4. `Gateway` отправляет запрос на анализ в `FileAnalysisService` (`POST /api/analysis`) с `submissionId`, `fileId`, `studentName` и `assignmentId`.
-5. `FileAnalysisService` скачивает файл из `FileStoringService` по HTTP (`GET /api/files/{fileId}`), прогоняет проверку, сохраняет `BuildReport` в `analysis_db` и возвращает отчёт в `Gateway`.
-6. `Gateway` возвращает клиенту ответ `201 Created` с объединённым JSON (`submission` и `report`).
+## Быстрый старт
 
-### Сценарий просмотра отчётов
-1. Клиент запрашивает `GET /api/assignments/{assignmentId}/reports` на `Gateway`.
-2. `Gateway` вызывает `GET /api/assignments/{assignmentId}/reports` у `FileAnalysisService` и возвращает результат клиенту.
+### Требования
+- [Docker](https://docs.docker.com/get-docker/) и Docker Compose
 
-### Обработка отказов
-Для HTTP-клиентов в `Gateway` настроены таймауты и общий обработчик ошибок (`ExceptionHandlingMiddleware`):
-- Если недоступен `FileStoringService`, клиент получает `503 Service Unavailable` с JSON-описанием проблемы.
-- Если файл уже сохранился в `FileStoringService`, но упал или не отвечает `FileAnalysisService`, клиент получает `503 Service Unavailable` с кодом `AnalysisUnavailable` и сохранённым `submissionId`.
-- При таймауте внутреннего сервиса возвращается `504 Gateway Timeout`, при внутренней ошибке сервиса - `502 Bad Gateway`.
-
-## Алгоритм проверки на сборку
-
-Проверка реализована в классе `BuildAnalyzer` в `FileAnalysisService` по минимальным эвристическим правилам:
-1. Если размер файла равен 0 байт - проверка завершается со статусом `Failed`.
-2. Если загружен не `.zip` файл (и он не пустой) - проверка завершается со статусом `Success`.
-3. Если загружен `.zip` архив:
-   - проверяется, что архив не повреждён и корректно открывается;
-   - проверяется, что внутри есть хотя бы один файл (не пустой архив и не только пустые папки);
-   - проверяется, что в архиве не только файлы, начинающиеся с `README` (если только `README`, ставится `Failed`).
-4. Если все проверки пройдены, отчёт получает статус `Success` с количеством найденных файлов в деталях.
-
-## Запуск проекта
-
-Из корня репозитория выполните:
+### Запуск
 
 ```bash
 docker compose up --build
 ```
 
-После запуска API Gateway принимает запросы по базовому адресу `http://localhost:8080` (корневой путь `/` не используется, поэтому нужно обращаться по конкретным эндпоинтам ниже).
+После запуска сервисы будут доступны через Gateway на порту `8080`:
 
-Полезные адреса:
-- OpenAPI-схема Gateway: `http://localhost:8080/openapi/v1.json`
-- HTML-сводка по заданию (пример для `hw-1`): `http://localhost:8080/assignments/hw-1/view`
+- **API Gateway:** `http://localhost:8080`
+- **OpenAPI-схема:** `http://localhost:8080/openapi/v1.json`
+- **HTML-сводка по заданию:** `http://localhost:8080/assignments/{assignmentId}/view` (например, `http://localhost:8080/assignments/hw-1/view`)
 
-Остановка контейнеров:
+### Остановка
 
 ```bash
 docker compose down
 ```
 
-## Примеры проверки через curl и Postman
+> Для полной очистки баз данных и загруженных файлов добавьте флаг `-v`: `docker compose down -v`.
 
-В репозитории лежит готовая Postman-коллекция: `postman/VyshBuild.postman_collection.json`. Её можно импортировать в Postman через кнопку Import и сразу протестировать основные сценарии.
+---
 
-Быстрая проверка через `curl`:
+## API и маршруты
 
+### Основные эндпоинты Gateway
+
+| Метод | Путь | Описание |
+| :--- | :--- | :--- |
+| `POST` | `/api/submissions` | Загрузка работы (`multipart/form-data`: `studentName`, `assignmentId`, `file`) и запуск анализа. Возвращает `201 Created` с метаданными сдачи и отчётом. |
+| `GET` | `/api/assignments/{assignmentId}/reports` | Сводка по заданию (`totalSubmissions`, `successCount`, `failedCount` и список отчётов). |
+| `GET` | `/assignments/{assignmentId}/view` | HTML-страница со сводной таблицей сдач по заданию. |
+| `GET` | `/reports/{reportId}/card` | HTML-карточка конкретного отчёта о сборке. |
+| `GET` | `/openapi/v1.json` | OpenAPI-спецификация сервиса. |
+
+### Примеры запросов (`curl`)
+
+**Отправка работы:**
 ```bash
-# Отправка работы
 curl -X POST http://localhost:8080/api/submissions \
   -F "studentName=Ivanov Ivan" \
   -F "assignmentId=hw-1" \
   -F "file=@archive.zip"
-
-# Получение сводки по заданию
-curl http://localhost:8080/api/assignments/hw-1/reports
-
-# Проверка поведения при падении сервиса анализа
-docker compose stop file-analysis
-curl -i -X POST http://localhost:8080/api/submissions \
-  -F "studentName=Test Fail" \
-  -F "assignmentId=hw-1" \
-  -F "file=@archive.zip"
-docker compose start file-analysis
 ```
 
-## Роль ИИ
+**Получение отчётов по заданию:**
+```bash
+curl http://localhost:8080/api/assignments/hw-1/reports
+```
 
-При выполнении работы использовался ИИ-ассистент для:
-- разбора требований задания;
-- помощь с проектированием контрактов синхронного HTTP-взаимодействия;
-- генерации `Dockerfile` и `docker-compose.yml`;
-- помощь с составлением VyshBuild.postman_collection.json
-- помощи в реализации DashboardController.cs для генерации html-страницы отчёта
+Также в репозитории доступна готовая Postman-коллекция: [`postman/VyshBuild.postman_collection.json`](postman/VyshBuild.postman_collection.json).
 
-Что сделано самостоятельно:
-- Проектирование архитектуры, разделение на `Gateway`, `FileStoringService` и `FileAnalysisService`
-- Реализация сервисов хранения и анализа, загрузка и выдача файлов, алгоритм эвристической проверки,
-- Реализация Gateway и обработки ошибок
-- Проверка сборки и запуска всей системы через docker compose
+---
+
+## Проверка на собираемость и отказоустойчивость
+
+### Логика `BuildAnalyzer`
+1. **Пустой файл (0 байт)** → `Failed`.
+2. **Не `.zip` файл** (непустой) → `Success`.
+3. **`.zip`-архив**:
+   - проверка корректности и целостности архива;
+   - наличие хотя бы одного файла внутри (не только пустые директории);
+   - наличие файлов, отличных от `README*` (архив только с `README` получает статус `Failed`).
+
+### Поведение при сбоях
+`ExceptionHandlingMiddleware` на уровне Gateway унифицирует ответы при деградации внутренних сервисов:
+- `503 Service Unavailable` — недоступен `FileStoringService`, либо файл уже сохранён, но недоступен `FileAnalysisService` (в ответе с кодом `AnalysisUnavailable` возвращается сохранённый `submissionId`).
+- `504 Gateway Timeout` — превышен таймаут ожидания ответа от внутреннего сервиса (`10s` для хранения, `15s` для анализа).
+- `502 Bad Gateway` — внутренняя ошибка (`5xx`) или некорректный ответ downstream-сервиса.
+
+---
+
+## Структура проекта
+
+```text
+.
+├── docker-compose.yml
+├── VyshBuild.sln
+├── postman/
+│   └── VyshBuild.postman_collection.json
+└── src/
+    ├── Gateway/                 # API Gateway, дашборд, middleware обработки ошибок
+    ├── FileStoringService/      # Хранение файлов и метаданных сдач
+    └── FileAnalysisService/     # Анализ архивов и хранение BuildReport
+```
